@@ -1,27 +1,120 @@
-## Devvit React Starter
+# Lie or Lie: The Perfect Lie
 
-A starter to build web applications on Reddit's developer platform
+A daily detective mystery game built for Reddit using Devvit Web.
 
-- [Devvit](https://developers.reddit.com/): A way to build and deploy immersive games on Reddit
-- [Vite](https://vite.dev/): For compiling the webView
-- [React](https://react.dev/): For UI
-- [Hono](https://hono.dev/): For backend logic
-- [Tailwind](https://tailwindcss.com/): For styles
-- [TypeScript](https://www.typescriptlang.org/): For type safety
+Investigate cases, examine suspects, inspect evidence, uncover contradictions, and identify the culprit before your attempts run out.
+
+## Technology Stack
+
+- React 19
+- TypeScript
+- Tailwind CSS
+- Vite
+- Hono
+- Reddit Devvit Web
+- Redis
+
+## Requirements
+
+- Node.js 24 or newer
+- npm
+- A Reddit account connected to the Reddit Developer Platform
+- Moderator access to your Devvit test subreddit
 
 ## Getting Started
 
-> Make sure you have Node 22 downloaded on your machine before running!
+Clone the repository:
 
-1. Run `npm create devvit@latest --template=react`
-2. Go through the installation wizard. You will need to create a Reddit account and connect it to Reddit developers
-3. Copy the command on the success page into your terminal
+```bash
+git clone https://github.com/Gitika-27/Lie-or-Lie.git
+cd Lie-or-Lie
+```
 
-## Commands
+Install dependencies:
 
-- `npm run dev`: Starts a development server where you can develop your application live on Reddit.
-- `npm run build`: Builds your client and server projects
-- `npm run deploy`: Uploads a new version of your app
-- `npm run launch`: Publishes your app for review
-- `npm run login`: Logs your CLI into Reddit
-- `npm run type-check`: Type checks, lints, and prettifies your app
+```bash
+npm ci
+```
+
+Authenticate with Reddit:
+
+```bash
+npm run login
+```
+
+Verify the logged-in account:
+
+```bash
+npx devvit whoami
+```
+
+## Development
+
+Start a Reddit playtest:
+
+```bash
+npm run dev
+```
+
+The application uses the subreddit configured under `dev.subreddit` in `devvit.json`.
+
+Changes made during playtesting are reflected in the playtest environment.
+
+## Testing
+
+Run the TypeScript checks:
+
+```bash
+npm run test:types
+```
+
+Run ESLint:
+
+```bash
+npm run lint
+```
+
+Run unit tests:
+
+```bash
+npm run test:unit
+```
+
+Build the production application:
+
+```bash
+npm run build
+```
+
+## Deployment
+
+Run the deployment checks and upload a private app version:
+
+```bash
+npm run deploy
+```
+
+## Publishing
+
+When the app is ready for Reddit's review process:
+
+```bash
+npm run launch
+```
+
+This uploads the app and submits a publishing request for review.
+
+## Gameplay
+
+Lie or Lie features:
+
+- Daily detective mysteries
+- Suspect profiles and statements
+- Evidence inspection
+- Statement comparison
+- Investigative hints
+- Limited accusation attempts
+- Server-validated verdicts
+- Investigation scoring and player statistics
+
+Case solutions are maintained on the server and are not included in the public case data sent to the client during an active investigation.
