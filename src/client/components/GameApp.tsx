@@ -10,38 +10,72 @@ import type {
   PublicCase,
 } from '../../shared/case';
 import { httpCaseApi, type CaseApiClient } from '../api/caseApi';
-import { AccusationPanel } from './AccusationPanel';
-import { BriefingPanel } from './BriefingPanel';
-import { EvidencePanel } from './EvidencePanel';
+import { AccusationStage } from './AccusationStage';
+import { CaseIntroStage } from './CaseIntroStage';
+import { EvidenceBoardStage } from './EvidenceBoardStage';
 import { HintSidebar } from './HintSidebar';
-import { StageStepper } from './StageStepper';
-import { SuspectsPanel } from './SuspectsPanel';
-import { VerdictPanel } from './VerdictPanel';
+import { WaxSealEmblem } from './NoirIcons';
+import { OpeningCover } from './OpeningCover';
+import { ResultScoreStage } from './ResultScoreStage';
+import { StageStepper, type UiStageKey } from './StageStepper';
+import { StatementComparisonStage } from './StatementComparisonStage';
+import { SuspectProfilesStage } from './SuspectProfilesStage';
+import { VerdictStage } from './VerdictStage';
 
 type GameAppProps = {
   api?: CaseApiClient;
   initialDate?: string;
+  skipOpeningCover?: boolean;
 };
 
-export const GameApp = ({ api = httpCaseApi, initialDate }: GameAppProps) => {
+type ActiveView = 'cover' | UiStageKey;
+
+function shouldShowCover(state: PlayerCaseState): boolean {
+  return (
+    state.stage === 'briefing' &&
+    !state.solved &&
+    !state.lockedOut &&
+    state.attempts.length === 0 &&
+    state.inspectedEvidenceIds.length === 0 &&
+    state.selectedSuspectId === null &&
+    state.selectedEvidenceIds.length === 0
+  );
+}
+
+export const GameApp = ({
+  api = httpCaseApi,
+  initialDate,
+  skipOpeningCover = false,
+}: GameAppProps) => {
   const [publicCase, setPublicCase] = useState<PublicCase | null>(null);
   const [availableCases, setAvailableCases] = useState<CaseSummary[]>([]);
   const [playerState, setPlayerState] = useState<PlayerCaseState | null>(null);
   const [playerStats, setPlayerStats] = useState<PlayerStats | null>(null);
   const [username, setUsername] = useState<string>('detective');
+  const [activeView, setActiveView] = useState<ActiveView>('cover');
+  const [focusedSuspectId, setFocusedSuspectId] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState<boolean>(false);
 
-  const applyInitPayload = useCallback((payload: CaseInitResponse) => {
-    setPublicCase(payload.publicCase);
-    setAvailableCases(payload.availableCases);
-    setPlayerState(payload.playerState);
-    setPlayerStats(payload.playerStats);
-    setUsername(payload.username);
-    setFeedbackMessage(null);
-  }, []);
+  const applyInitPayload = useCallback(
+    (payload: CaseInitResponse) => {
+      setPublicCase(payload.publicCase);
+      setAvailableCases(payload.availableCases);
+      setPlayerState(payload.playerState);
+      setPlayerStats(payload.playerStats);
+      setUsername(payload.username);
+      setFocusedSuspectId(null);
+      setFeedbackMessage(null);
+      if (!skipOpeningCover && shouldShowCover(payload.playerState)) {
+        setActiveView('cover');
+      } else {
+        setActiveView(payload.playerState.stage);
+      }
+    },
+    [skipOpeningCover]
+  );
 
   useEffect(() => {
     let active = true;
@@ -81,17 +115,42 @@ export const GameApp = ({ api = httpCaseApi, initialDate }: GameAppProps) => {
     }
   };
 
-  const handleStageChange = async (stage: InvestigationStage) => {
+  const syncBackendStage = async (stage: InvestigationStage) => {
     if (!publicCase || !playerState) return;
     if (stage === 'verdict' && !playerState.solved && !playerState.lockedOut) {
       return;
     }
-    setFeedbackMessage(null);
     setPlayerState((prev) => (prev ? { ...prev, stage } : prev));
     const res = await api.updateProgress({ caseId: publicCase.id, stage });
     if (res.ok) {
       setPlayerState(res.playerState);
     }
+  };
+
+  const handleStageSelect = async (nextStage: UiStageKey) => {
+    if (!publicCase || !playerState) return;
+    const completed = playerState.solved || playerState.lockedOut;
+    if ((nextStage === 'verdict' || nextStage === 'results') && !completed) {
+      return;
+    }
+    setFeedbackMessage(null);
+    setActiveView(nextStage);
+
+    if (nextStage === 'comparison') {
+      if (playerState.stage === 'briefing') {
+        await syncBackendStage('evidence');
+      }
+      return;
+    }
+
+    if (nextStage === 'results') {
+      if (playerState.stage !== 'verdict') {
+        await syncBackendStage('verdict');
+      }
+      return;
+    }
+
+    await syncBackendStage(nextStage);
   };
 
   const handleSelectSuspect = async (suspectId: string) => {
@@ -192,7 +251,7 @@ export const GameApp = ({ api = httpCaseApi, initialDate }: GameAppProps) => {
       playerState.selectedEvidenceIds.length === 0
     ) {
       setFeedbackMessage(
-        'Incomplete accusation: select both a prime suspect and at least one decisive piece of evidence.'
+        'Incomplete indictment: select both a prime suspect and at least one decisive piece of evidence.'
       );
       return;
     }
@@ -207,6 +266,9 @@ export const GameApp = ({ api = httpCaseApi, initialDate }: GameAppProps) => {
       });
       if (res.playerState) {
         setPlayerState(res.playerState);
+        if (res.playerState.solved || res.playerState.lockedOut) {
+          setActiveView('verdict');
+        }
       }
       if (res.playerStats) {
         setPlayerStats(res.playerStats);
@@ -237,9 +299,12 @@ export const GameApp = ({ api = httpCaseApi, initialDate }: GameAppProps) => {
 
   if (loading) {
     return (
-      <main className="min-h-screen bg-slate-950 text-slate-100 p-4 flex items-center justify-center">
-        <div className="bg-slate-900 border border-slate-800 rounded-xl px-6 py-4 text-sm text-slate-300">
-          Loading daily case dossier...
+      <main className="noir-backdrop min-h-screen text-[#f3eee3] p-4 flex items-center justify-center">
+        <div className="noir-card-gold rounded-2xl px-7 py-5 text-center space-y-2 animate-noir-curtain">
+          <WaxSealEmblem className="w-10 h-10 mx-auto" />
+          <p className="font-dossier-mono text-xs uppercase tracking-[0.22em] text-[#c9a24d]">
+            Unsealing Case Dossier...
+          </p>
         </div>
       </main>
     );
@@ -247,12 +312,15 @@ export const GameApp = ({ api = httpCaseApi, initialDate }: GameAppProps) => {
 
   if (error || !publicCase || !playerState || !playerStats) {
     return (
-      <main className="min-h-screen bg-slate-950 text-slate-100 p-4 flex items-center justify-center">
+      <main className="noir-backdrop min-h-screen text-[#f3eee3] p-4 flex items-center justify-center">
         <div
           role="alert"
-          className="bg-rose-500/15 border border-rose-500/60 text-rose-200 rounded-xl px-6 py-4 text-sm"
+          className="noir-card border-[#d45153]/60 rounded-2xl px-6 py-5 text-sm text-[#f7c8c9] max-w-md text-center space-y-2"
         >
-          {error ?? 'Case file unavailable.'}
+          <p className="font-dossier-mono text-xs uppercase tracking-widest text-[#f08b8d]">
+            Dossier Unavailable
+          </p>
+          <p>{error ?? 'Case file could not be loaded.'}</p>
         </div>
       </main>
     );
@@ -263,141 +331,228 @@ export const GameApp = ({ api = httpCaseApi, initialDate }: GameAppProps) => {
     0,
     playerState.maxAttempts - playerState.attempts.length
   );
+  const stepperStage: UiStageKey =
+    activeView === 'cover' ? 'briefing' : activeView;
 
   return (
-    <main className="min-h-screen bg-slate-950 text-slate-100 p-4">
-      <div className="max-w-5xl mx-auto">
-        <header className="flex flex-wrap items-center justify-between gap-3 bg-slate-900 border border-slate-800 rounded-xl px-4 py-3 mb-4">
-          <div>
-            <span className="text-base font-extrabold tracking-widest text-amber-400">
-              THE PERFECT LIE
-            </span>
-            <p className="text-xs text-slate-400">
-              Detective: {username} • Daily Logic Mystery
-            </p>
+    <main className="noir-backdrop min-h-screen text-[#f3eee3] p-3 sm:p-5 overflow-x-hidden">
+      <div className="noir-grain-overlay fixed inset-0" />
+
+      <div className="relative z-10 max-w-6xl mx-auto">
+        {/* Top Investigation Header */}
+        <header className="noir-card rounded-2xl px-4 py-3 sm:px-5 sm:py-3.5 mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <WaxSealEmblem className="w-9 h-9 shrink-0" />
+            <div>
+              <span className="font-editorial text-base sm:text-lg font-bold tracking-[0.14em] uppercase text-[#e2c275] block leading-none">
+                The Perfect Lie
+              </span>
+              <p className="font-dossier-mono text-[11px] text-[#7b7568] mt-1">
+                Detective: <span className="text-[#b9b1a1]">{username}</span> •
+                Daily Logic Mystery
+              </p>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <label className="flex items-center gap-2 text-xs text-slate-400">
-              <span>Case:</span>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <label className="flex items-center gap-2 text-xs text-[#7b7568]">
+              <span className="font-dossier-mono uppercase tracking-wider text-[10px] hidden sm:inline">
+                Archive:
+              </span>
               <select
                 aria-label="Select daily case"
                 value={publicCase.id}
                 onChange={(e) => {
                   void handleSelectCase(e.target.value);
                 }}
-                className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-100"
+                className="bg-[#0b0d11] border border-[#f3eee3]/15 hover:border-[#c9a24d]/45 rounded-lg px-2.5 py-1.5 text-xs text-[#f3eee3] cursor-pointer"
               >
                 {availableCases.map((c) => (
                   <option key={c.id} value={c.id}>
-                    #{c.caseNumber} — {c.title} ({c.date})
+                    #{String(c.caseNumber).padStart(3, '0')} — {c.title} (
+                    {c.date})
                   </option>
                 ))}
               </select>
             </label>
 
-            <div className="flex items-center gap-2 text-xs">
-              <span className="px-3 py-1 rounded-full bg-slate-950 border border-slate-700">
-                {isCompleted ? 'Final' : 'Projected'}:{' '}
-                <strong className="text-amber-300">{projectedScore}</strong>
+            <div className="flex items-center gap-2 font-dossier-mono text-[11px]">
+              <span className="px-3 py-1 rounded-full bg-[#0b0d11] border border-[#c9a24d]/30 text-[#b9b1a1]">
+                {isCompleted ? 'Score' : 'Est'}:{' '}
+                <strong className="text-[#e2c275]">{projectedScore}</strong>
               </span>
-              <span className="px-3 py-1 rounded-full bg-slate-950 border border-slate-700">
-                Attempts: <strong>{attemptsLeft}</strong>/
+              <span
+                className={`px-3 py-1 rounded-full bg-[#0b0d11] border ${
+                  attemptsLeft === 1 && !isCompleted
+                    ? 'border-[#d45153]/50 text-[#f08b8d]'
+                    : 'border-[#f3eee3]/12 text-[#b9b1a1]'
+                }`}
+              >
+                Attempts: <strong className="text-[#f3eee3]">{attemptsLeft}</strong>/
                 {playerState.maxAttempts}
               </span>
             </div>
           </div>
         </header>
 
-        <StageStepper
-          currentStage={playerState.stage}
-          isCompleted={isCompleted}
-          onSelectStage={(stage) => {
-            void handleStageChange(stage);
-          }}
-        />
+        {activeView === 'cover' ? (
+          <OpeningCover
+            publicCase={publicCase}
+            username={username}
+            playerStats={playerStats}
+            onEnterInvestigation={() => {
+              setActiveView('briefing');
+            }}
+          />
+        ) : (
+          <>
+            <StageStepper
+              activeStage={stepperStage}
+              isCompleted={isCompleted}
+              onSelectStage={(stage) => {
+                void handleStageSelect(stage);
+              }}
+            />
 
-        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_280px] gap-4">
-          <div>
-            {playerState.stage === 'briefing' && (
-              <BriefingPanel
-                publicCase={publicCase}
-                onContinue={() => {
-                  void handleStageChange('suspects');
-                }}
-              />
-            )}
+            <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_290px] gap-4 items-start">
+              <div>
+                {activeView === 'briefing' && (
+                  <CaseIntroStage
+                    publicCase={publicCase}
+                    onProceedToSuspects={() => {
+                      void handleStageSelect('suspects');
+                    }}
+                    onOpenOpeningCover={() => {
+                      setActiveView('cover');
+                    }}
+                  />
+                )}
 
-            {playerState.stage === 'suspects' && (
-              <SuspectsPanel
-                suspects={publicCase.suspects}
-                statements={publicCase.statements}
-                selectedSuspectId={playerState.selectedSuspectId}
-                locked={isCompleted}
-                onSelectSuspect={(id) => {
-                  void handleSelectSuspect(id);
-                }}
-                onContinue={() => {
-                  void handleStageChange('evidence');
-                }}
-              />
-            )}
+                {activeView === 'suspects' && (
+                  <SuspectProfilesStage
+                    suspects={publicCase.suspects}
+                    statements={publicCase.statements}
+                    selectedSuspectId={playerState.selectedSuspectId}
+                    locked={isCompleted}
+                    onSelectSuspect={(id) => {
+                      void handleSelectSuspect(id);
+                    }}
+                    onInspectSuspectStatement={(suspectId) => {
+                      setFocusedSuspectId(suspectId);
+                      void handleStageSelect('comparison');
+                    }}
+                    onBackToBriefing={() => {
+                      void handleStageSelect('briefing');
+                    }}
+                    onContinueToEvidence={() => {
+                      void handleStageSelect('evidence');
+                    }}
+                  />
+                )}
 
-            {playerState.stage === 'evidence' && (
-              <EvidencePanel
-                evidence={publicCase.evidence}
-                inspectedEvidenceIds={playerState.inspectedEvidenceIds}
-                selectedEvidenceIds={playerState.selectedEvidenceIds}
-                locked={isCompleted}
-                onInspectEvidence={(id) => {
-                  void handleInspectEvidence(id);
-                }}
-                onToggleEvidenceSelection={(id) => {
-                  void handleToggleEvidence(id);
-                }}
-                onContinue={() => {
-                  void handleStageChange('accusation');
-                }}
-              />
-            )}
+                {activeView === 'evidence' && (
+                  <EvidenceBoardStage
+                    evidence={publicCase.evidence}
+                    inspectedEvidenceIds={playerState.inspectedEvidenceIds}
+                    selectedEvidenceIds={playerState.selectedEvidenceIds}
+                    locked={isCompleted}
+                    onInspectEvidence={(id) => {
+                      void handleInspectEvidence(id);
+                    }}
+                    onToggleEvidenceSelection={(id) => {
+                      void handleToggleEvidence(id);
+                    }}
+                    onContinueToComparison={() => {
+                      void handleStageSelect('comparison');
+                    }}
+                  />
+                )}
 
-            {playerState.stage === 'accusation' && (
-              <AccusationPanel
-                publicCase={publicCase}
-                playerState={playerState}
-                submitting={submitting}
-                feedbackMessage={feedbackMessage}
-                onSelectSuspect={(id) => {
-                  void handleSelectSuspect(id);
-                }}
-                onToggleEvidence={(id) => {
-                  void handleToggleEvidence(id);
-                }}
-                onSubmit={() => {
-                  void handleSubmitAccusation();
-                }}
-              />
-            )}
+                {activeView === 'comparison' && (
+                  <StatementComparisonStage
+                    publicCase={publicCase}
+                    selectedSuspectId={playerState.selectedSuspectId}
+                    inspectedEvidenceIds={playerState.inspectedEvidenceIds}
+                    selectedEvidenceIds={playerState.selectedEvidenceIds}
+                    locked={isCompleted}
+                    focusedSuspectId={focusedSuspectId}
+                    onSelectSuspect={(id) => {
+                      void handleSelectSuspect(id);
+                    }}
+                    onToggleEvidenceSelection={(id) => {
+                      void handleToggleEvidence(id);
+                    }}
+                    onInspectEvidence={(id) => {
+                      void handleInspectEvidence(id);
+                    }}
+                    onBackToEvidence={() => {
+                      void handleStageSelect('evidence');
+                    }}
+                    onProceedToAccusation={() => {
+                      void handleStageSelect('accusation');
+                    }}
+                  />
+                )}
 
-            {playerState.stage === 'verdict' && (
-              <VerdictPanel
+                {activeView === 'accusation' && (
+                  <AccusationStage
+                    publicCase={publicCase}
+                    playerState={playerState}
+                    submitting={submitting}
+                    feedbackMessage={feedbackMessage}
+                    onSelectSuspect={(id) => {
+                      void handleSelectSuspect(id);
+                    }}
+                    onToggleEvidence={(id) => {
+                      void handleToggleEvidence(id);
+                    }}
+                    onReviewComparison={() => {
+                      void handleStageSelect('comparison');
+                    }}
+                    onSubmit={() => {
+                      void handleSubmitAccusation();
+                    }}
+                  />
+                )}
+
+                {activeView === 'verdict' && (
+                  <VerdictStage
+                    publicCase={publicCase}
+                    playerState={playerState}
+                    onViewResults={() => {
+                      void handleStageSelect('results');
+                    }}
+                  />
+                )}
+
+                {activeView === 'results' && (
+                  <ResultScoreStage
+                    publicCase={publicCase}
+                    playerState={playerState}
+                    playerStats={playerStats}
+                    availableCases={availableCases}
+                    onSelectCase={(caseId) => {
+                      void handleSelectCase(caseId);
+                    }}
+                    onBackToVerdict={() => {
+                      void handleStageSelect('verdict');
+                    }}
+                  />
+                )}
+              </div>
+
+              <HintSidebar
                 publicCase={publicCase}
                 playerState={playerState}
                 playerStats={playerStats}
+                disabled={isCompleted}
+                onUnlockHint={(idx) => {
+                  void handleUnlockHint(idx);
+                }}
               />
-            )}
-          </div>
-
-          <HintSidebar
-            publicCase={publicCase}
-            playerState={playerState}
-            playerStats={playerStats}
-            disabled={isCompleted}
-            onUnlockHint={(idx) => {
-              void handleUnlockHint(idx);
-            }}
-          />
-        </div>
+            </div>
+          </>
+        )}
       </div>
     </main>
   );
